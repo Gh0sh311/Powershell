@@ -62,10 +62,16 @@ contains the fix:
 | 4.8 | `4.8.4813.0` |
 | 4.8.1 | `4.8.9366.0` |
 
-These numbers are the ones reported for the 8 December 2026 updates by the sources below, and they
-matched what was seen on patched and unpatched servers when the script was tested. Check them
-against Microsoft's advisory before you rely on them. The result is in the columns `SystemWebFixed`
-and `SystemWebFixedVersion`.
+These numbers are the fixed versions listed for CVE-2026-142748 in the NIST National Vulnerability
+Database (checked 12 December 2026), and they matched what was seen on patched and unpatched
+servers when the script was tested. Sources differ for Windows 11 26H2, where one of them reports
+`4.8.10011.0`. The result is in the columns `SystemWebFixed` and `SystemWebFixedVersion`.
+
+.NET Framework 3.5 has its own `System.Web.dll` (`2.0.50727.x`), and the script does not assess it.
+The fixed version there depends on the Windows version and on which 4.x version is installed
+alongside it. NVD lists `2.0.50727.8990`, `.9077` and `.9192`. On Windows Server 2019, for example,
+it is `.8990` together with .NET Framework 4.6.2 – 4.7.2 and `.9077` together with 4.8. Compare
+the `SystemWeb35Version` column with the NVD entry for your combination.
 
 ### Status values
 
@@ -167,12 +173,13 @@ checks locally on the server.
 
 ## Limitations
 
-- **The fixed version numbers are built into the script.** They come from third-party analyses, not
-  from a Microsoft file list. If Microsoft publishes other numbers, or releases a later fix, the table
-  in the script must be updated.
+- **The fixed version numbers are built into the script.** They were checked against the NIST
+  National Vulnerability Database, not against a Microsoft file list. If Microsoft publishes other
+  numbers, or releases a later fix, the table in the script must be updated.
 - **.NET Framework 3.5 is not assessed.** Its `System.Web.dll` version is recorded in
   `SystemWeb35Version`, and the script names the servers that run app pools on .NET 2.0/3.5, but the
-  status only reflects .NET Framework 4.x. Verify the 3.5 update separately on those servers.
+  status only reflects .NET Framework 4.x. Verify the 3.5 update separately on those servers, see
+  [How "patched" is decided](#how-patched-is-decided).
 - **The restart check looks at updates in general, not only the .NET Framework update.** The last
   boot is compared with the exact install time of the latest servicing package installed on or after
   `-PatchDate` (column `LatestUpdateInstalled`). Any later update, also one that needs no restart,
@@ -208,8 +215,9 @@ checks locally on the server.
 Primary:
 
 - Microsoft Security Response Center – [CVE-2026-142748 Security Update Guide](https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-142748)
+- NIST National Vulnerability Database – [CVE-2026-142748](https://nvd.nist.gov/vuln/detail/CVE-2026-142748) (CVSS score and fixed versions per product)
 - CISA – [Known Exploited Vulnerabilities Catalog](https://www.cisa.gov/known-exploited-vulnerabilities-catalog)
-- UK NCSC – [Active exploitation of vulnerability affecting Microsoft .NET Framework ASP.NET](https://ncsc.gov.uk/news/active-exploitation-of-vulnerability-affecting-microsoft-net-framework-aspnet)
+- UK NCSC – [Active exploitation of vulnerability affecting Microsoft .NET Framework ASP.NET](https://www.ncsc.gov.uk/news/active-exploitation-of-vulnerability-affecting-microsoft-net-framework-aspnet)
 - Searchlight Cyber (researchers who reported the flaw) – [NemesIIS: Pre-Authentication RCE in Microsoft IIS and ASP.NET Framework](https://www.slcyber.io/research/nemesiis)
 
 Analysis and threat intelligence:
@@ -220,7 +228,7 @@ Analysis and threat intelligence:
 - Tenable – [NemesIIS FAQ: Remote Code Execution in Microsoft IIS ASP.NET Framework](https://www.tenable.com/blog/cve-2026-142748-nemesiis-faq-remote-code-execution-in-microsoft-iis-asp-net-framework)
 - Qualys – [NemesIIS: Find and Fix Exploited ASP.NET Servers Now](https://blog.qualys.com/vulnerabilities-threat-research/2026/12/09/nemesiis-cve-2026-142748-find-and-fix-exploited-asp-net-servers-now)
 - Centre for Cybersecurity Belgium – [Warning: Critical Vulnerabilities in Microsoft IIS, ASP.NET and HTTP.sys](https://ccb.belgium.be/advisories/warning-critical-vulnerabilities-microsoft-iis-aspnet-and-httpsys-patch-immediately)
-- nemesiis.org – [Fixed builds, patch checker, detection](https://nemesiis.org/) (source for the fixed `System.Web.dll` versions)
+- nemesiis.org – [Fixed builds, patch checker, detection](https://nemesiis.org/) (first source for the fixed `System.Web.dll` versions, later checked against NVD)
 - University of Toronto Information Security – [Security advisory: Critical RCE in Microsoft IIS and ASP.NET (NemesIIS)](https://security.utoronto.ca/advisories/critical-rce-in-microsoft-iis-and-asp-net-nemesiis/)
 
 Details have changed quickly since disclosure. Always check the MSRC advisory for current affected

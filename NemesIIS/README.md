@@ -1,8 +1,8 @@
 # Test-NemesIIS
 
 A read-only PowerShell script that inventories Windows servers in Active Directory for exposure to
-**NemesIIS (CVE-2026-142748)**, and reports which servers are vulnerable, patched but awaiting a
-reboot, or fully patched. It also flags recently changed web files that may indicate a web shell.
+**NemesIIS (CVE-2026-142748)**. It reports which servers are vulnerable, patched but awaiting a
+reboot, or fully patched, and flags recently changed web files that may indicate a web shell.
 
 ## About the vulnerability
 
@@ -43,13 +43,29 @@ For each enabled server in AD, over WinRM:
 | IIS present and running | `W3SVC` service |
 | Classic ASP.NET installed | `Web-Asp-Net45` / `Web-Asp-Net` Windows features |
 | App pools and sites using .NET Framework | `managedRuntimeVersion` in `applicationHost.config` |
-| `System.Web.dll` version | File version, compared with the highest version seen on the same OS build |
-| Updates since the patch date | `Get-HotFix`, installed on or after 2026-12-08 |
-| Reboot status | Last boot time and pending-reboot registry keys |
-| Possible web shells | Script and config files in site folders created or changed since 2026-12-02 |
+| Patched or not | File version of `System.Web.dll`, compared with the version that has the fix (see below) |
+| Restarted since the update | `Get-HotFix` (updates on or after `-PatchDate`), last boot time and pending-reboot registry keys |
+| Possible web shells | Script and config files in site folders created or changed since `-ChangedSince` |
 
-Only the name, bindings, physical path and runtime version are read from `applicationHost.config`.
-No credentials or other configuration values are written out.
+The script makes no changes to the servers. Only the name, bindings, physical path and runtime
+version are read from `applicationHost.config`; no credentials or other configuration values are
+written out.
+
+### How "patched" is decided
+
+A server is patched when `System.Web.dll` for .NET Framework 4.x is at or above the version that
+contains the fix:
+
+| .NET Framework | Fixed from `System.Web.dll` version |
+|---|---|
+| 4.6.2 – 4.7.2 | `4.7.4152.0` |
+| 4.8 | `4.8.4813.0` |
+| 4.8.1 | `4.8.9366.0` |
+
+These numbers are the ones reported for the 8 December 2026 updates by the sources below, and they
+matched what was seen on patched and unpatched servers when the script was tested. Check them
+against Microsoft's advisory before you rely on them. The result is in the columns `SystemWebFixed`
+and `SystemWebFixedVersion`.
 
 ### Status values
 
@@ -57,39 +73,120 @@ No credentials or other configuration values are written out.
 |---|---|
 | `0 No IIS` | IIS is not installed |
 | `1 CRITICAL: 2012 or older, no fix available` | Exposed, and the OS has no fix |
-| `1 CRITICAL: new web files and not fully patched` | Exposed, not fully patched, and recently changed web files were found. Investigate now. |
-| `2 VULNERABLE: no update since 2026-12-08` | Exposed and not patched |
-| `3 Patched, reboot pending` | Update installed, but the server has not been restarted |
-| `4 Patched and rebooted` | Update installed and active |
-| `5 IIS without classic ASP.NET` | IIS present, but no classic ASP.NET or .NET Framework app pools |
+| `1 CRITICAL: new web files and not fully patched` | Exposed, recently changed web files were found, and the server is not both patched and restarted. Investigate now. |
+| `2 VULNERABLE: System.Web.dll below fixed version` | Exposed and not patched |
+| `3 Patched, restart pending or not confirmed` | The fixed file is on disk, but a reboot is pending or the last boot is not after the latest update |
+| `4 Patched and restarted` | The fixed file is on disk and the server has been restarted since |
+| `5 IIS without classic ASP.NET` | IIS present, but no classic ASP.NET and no .NET Framework app pools in use |
+| `6 UNKNOWN: …` | `System.Web.dll` was not found, or the result could not be assessed. Check the server manually. |
+
+A server counts as **exposed** when IIS is installed and at least one of these is true: the classic
+ASP.NET feature is installed, a site uses a .NET Framework app pool, or the IIS configuration could
+not be read (column `ConfigParsed` is `False`).
 
 ## Requirements
 
-- Run from a management server with the **ActiveDirectory** PowerShell module (RSAT).
-- An account with local admin rights on the target servers (e.g. a Tier 1 admin account).
-- WinRM enabled on the targets. Servers that do not respond are written to a separate CSV file. Check
-  those servers by other means.
+- Windows PowerShell 5.1 or PowerShell 7 on the machine running the script.
+- The **ActiveDirectory** PowerShell module (RSAT).
+- An account with local administrator rights on the target servers.
+- WinRM enabled on the targets.
+
+Servers the account cannot reach, such as domain controllers when you run with a lower-tier account,
+end up in the no-response file with `ConnectionFailed`. Use `-ExcludeDomainControllers` to leave
+them out, and scan them in a separate run with an account that has access.
 
 ## Usage
 
 ```powershell
+# All enabled servers in the domain
 .\Test-NemesIIS.ps1 -OutputFolder C:\Temp
+
+# One OU, with fewer concurrent connections
 .\Test-NemesIIS.ps1 -SearchBase 'OU=Servers,DC=example,DC=com' -ThrottleLimit 16
+
+# List each server as it finishes
+.\Test-NemesIIS.ps1 -OutputFolder C:\Temp -Verbose
 ```
 
-The script writes two CSV files:
+While the scan runs, a progress bar shows how many servers are done, and names the servers it is
+still waiting for when five or fewer remain. A server that hangs does not block the run: when no
+server has finished for `-StallTimeoutMinutes`, the remaining servers are abandoned and listed in the
+no-response file with the error `ScanTimeout`. Results from all other servers are kept.
 
-- `NemesIIS-servers-<timestamp>.csv` – all servers that responded, with their status
-- `NemesIIS-no-response-<timestamp>.csv` – servers that did not respond over WinRM, with the error
+| Parameter | Default | Description |
+|---|---|---|
+| `-OutputFolder` | Current folder | Existing folder for the CSV files |
+| `-SearchBase` | Whole domain | OU (distinguished name) to limit the AD search to |
+| `-ExcludeDomainControllers` | Off | Skip domain controllers, including read-only ones |
+| `-ThrottleLimit` | `32` | Maximum number of concurrent WinRM connections |
+| `-StallTimeoutMinutes` | `15` | Give up on the remaining servers when no server has finished for this long |
+| `-FileScanTimeoutSeconds` | `120` | Time budget per server for the search for changed web files |
+| `-PatchDate` | `2026-12-08` | Updates installed on or after this date are listed and used for the restart check |
+| `-ChangedSince` | `2026-12-02` | Web files created or changed on or after this date are reported |
+
+### Output
+
+A summary is shown on screen, and two CSV files are written:
+
+- `NemesIIS-servers-<timestamp>.csv` – one row per server that returned a result, with its status.
+  `Target` is the DNS name the script connected to. `ScanWarnings` lists anything that could not be
+  read on that server, and `WebFileScanComplete` is `False` when the file search hit its time limit.
+- `NemesIIS-no-response-<timestamp>.csv` – servers that returned no result, with the error:
+  `ConnectionFailed` (unreachable over WinRM), `ScanTimeout` (abandoned after the stall timeout),
+  `NoDNSHostNameInAD`, or the error raised by the scan. Check these servers by other means.
+
+The CSV files contain site names, bindings and file paths. Treat them as sensitive.
+
+### Troubleshooting `ConnectionFailed`
+
+The `ErrorMessage` column in the no-response file holds the full WinRM error. Two Kerberos error
+codes are common on web servers, and neither is fixed by retrying or by a longer timeout:
+
+| Error code | Meaning | Typical cause |
+|---|---|---|
+| `0x80090322` | Wrong target principal | The `HTTP/<server>` service principal name (SPN) is registered on a service account, usually so a web application can use Kerberos authentication. WinRM requests the same SPN and cannot decrypt the ticket. A stale DNS record or a broken domain trust for the machine gives the same code. |
+| `0x80090342` | Encryption type not supported | The account that holds the SPN and the domain controllers do not share a Kerberos encryption type, for example an account limited to RC4 in a domain where RC4 is disabled. |
+
+To see which account holds the SPN:
+
+```powershell
+setspn -Q HTTP/<server-fqdn>
+```
+
+Do not remove an SPN from a service account just to make the scan work. It is normally there on
+purpose, and removing it can break sign-in to the web application. Check the server another way
+instead. The file version can be read over SMB, which does not use the `HTTP/` SPN:
+
+```powershell
+(Get-Item '\\<server-fqdn>\C$\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Web.dll').VersionInfo.FileVersion
+```
+
+Compare the result with the table under [How "patched" is decided](#how-patched-is-decided). This
+only shows whether the file is patched. For the restart check and the web file search, run the
+checks locally on the server.
 
 ## Limitations
 
-- **Patch detection is a heuristic.** Any update installed on or after 2026-12-08 counts as "patched".
-  Confirm with the `SystemWebVersion` and `SystemWebHighestForBuild` columns and the KB numbers in
-  Microsoft's advisory.
+- **The fixed version numbers are built into the script.** They come from third-party analyses, not
+  from a Microsoft file list. If Microsoft publishes other numbers, or releases a later fix, the table
+  in the script must be updated.
+- **.NET Framework 3.5 is not assessed.** Its `System.Web.dll` version is recorded in
+  `SystemWeb35Version`, and the script names the servers that run app pools on .NET 2.0/3.5, but the
+  status only reflects .NET Framework 4.x. Verify the 3.5 update separately on those servers.
+- **The restart check is approximate.** Install dates have day precision, and a pending reboot can be
+  caused by something other than this update. Status 3 therefore means "confirm the restart", not
+  "certainly not restarted".
+- **Exposure is assessed conservatively.** A default IIS installation has a .NET Framework app pool even
+  when ASP.NET is not installed, so some servers are reported as exposed that are not.
 - **The web-shell check is timestamp-based.** Attackers can change timestamps, and normal deployments
-  also show up. Treat hits as leads to investigate, not as proof.
-- The script does not check for CVE-2026-105519 or CVE-2026-145705 separately.
+  also show up. Treat hits as leads to investigate, not as proof. Site content on network shares is
+  not scanned, and junctions and symbolic links are not followed.
+- **The web-shell check has a time budget.** Site folders with very many files (caches, uploads) are
+  not searched to the end. Such servers get `WebFileScanComplete = False`, and their file count covers
+  only the part that was searched. Raise `-FileScanTimeoutSeconds` to search further.
+- **Only the 64-bit `System.Web.dll` is read.** Windows clients, including Windows 11 releases with
+  their own fixed version, are outside the scope of the script.
+- The script does not check for CVE-2026-105519 or CVE-2026-145705.
 
 ## Sources
 
@@ -107,6 +204,8 @@ Analysis and threat intelligence:
 - Huntress – [Exploitation of NemesIIS Targets IIS Servers Running ASP.NET](https://www.huntress.com/blog/nemesiis-exploitation-iis-aspnet)
 - Tenable – [NemesIIS FAQ: Remote Code Execution in Microsoft IIS ASP.NET Framework](https://www.tenable.com/blog/cve-2026-142748-nemesiis-faq-remote-code-execution-in-microsoft-iis-asp-net-framework)
 - Qualys – [NemesIIS: Find and Fix Exploited ASP.NET Servers Now](https://blog.qualys.com/vulnerabilities-threat-research/2026/12/09/nemesiis-cve-2026-142748-find-and-fix-exploited-asp-net-servers-now)
+- Centre for Cybersecurity Belgium – [Warning: Critical Vulnerabilities in Microsoft IIS, ASP.NET and HTTP.sys](https://ccb.belgium.be/advisories/warning-critical-vulnerabilities-microsoft-iis-aspnet-and-httpsys-patch-immediately)
+- nemesiis.org – [Fixed builds, patch checker, detection](https://nemesiis.org/) (source for the fixed `System.Web.dll` versions)
 - University of Toronto Information Security – [Security advisory: Critical RCE in Microsoft IIS and ASP.NET (NemesIIS)](https://security.utoronto.ca/advisories/critical-rce-in-microsoft-iis-and-asp-net-nemesiis/)
 
 Details have changed quickly since disclosure. Always check the MSRC advisory for current affected

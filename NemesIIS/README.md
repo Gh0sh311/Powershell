@@ -44,7 +44,7 @@ For each enabled server in AD, over WinRM:
 | Classic ASP.NET installed | `Web-Asp-Net45` / `Web-Asp-Net` Windows features |
 | App pools and sites using .NET Framework | `managedRuntimeVersion` in `applicationHost.config` |
 | Patched or not | File version of `System.Web.dll`, compared with the version that has the fix (see below) |
-| Restarted since the update | `Get-HotFix` (updates on or after `-PatchDate`), last boot time and pending-reboot registry keys |
+| Restarted since the update | Exact install time of the latest update from the servicing registry (`Get-HotFix` as fallback), last boot time and pending-reboot registry keys |
 | Possible web shells | Script and config files in site folders created or changed since `-ChangedSince` |
 
 The script makes no changes to the servers. Only the name, bindings, physical path and runtime
@@ -173,10 +173,16 @@ checks locally on the server.
 - **.NET Framework 3.5 is not assessed.** Its `System.Web.dll` version is recorded in
   `SystemWeb35Version`, and the script names the servers that run app pools on .NET 2.0/3.5, but the
   status only reflects .NET Framework 4.x. Verify the 3.5 update separately on those servers.
-- **The restart check is approximate.** Install dates have day precision, so an update installed
-  later on the same day as the last boot is counted as restarted. A pending reboot can also be caused
-  by another update. Status 3 therefore means "confirm the restart", not "certainly not restarted".
-  Only the Component Based Servicing and Windows Update reboot flags count as a pending reboot.
+- **The restart check looks at updates in general, not only the .NET Framework update.** The last
+  boot is compared with the exact install time of the latest servicing package installed on or after
+  `-PatchDate` (column `LatestUpdateInstalled`). Any later update, also one that needs no restart,
+  therefore gives status 3, and so does a pending reboot caused by another update. Status 3 means
+  "confirm the restart", not "certainly not restarted". If the servicing registry cannot be read, the
+  script falls back to `Get-HotFix`, which only has day precision.
+  Servicing stack updates are ignored, and an update stamped up to 30 minutes after the last boot
+  counts as completed by that boot, because Windows may record the time when the restart finishes the
+  installation. Only the Component Based Servicing and Windows Update reboot flags, and servicing
+  packages in a pending state (`ServicingPackage`), count as a pending reboot.
   Pending file renames are listed in `RebootPendingSignals` as `FileRename` but do not affect the
   status, because antivirus and other software set them routinely.
 - **Exposure is assessed conservatively.** A default IIS installation has a .NET Framework app pool even

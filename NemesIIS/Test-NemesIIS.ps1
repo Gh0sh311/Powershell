@@ -220,6 +220,7 @@ $check = {
         NetFxRelease         = ''
         KBsSincePatchDate    = ''
         LatestKBDate         = $null
+        LatestUpdateInstalled = $null
         LastBoot             = $boot
         RebootedAfterUpdate  = $false
         RebootPending        = $false
@@ -262,12 +263,38 @@ $check = {
         $res.RebootedAfterUpdate = [bool]($res.LastBoot -and $res.LastBoot -gt $res.LatestKBDate)
     }
 
+    # Get-HotFix only has day precision, so an update installed later on the day of the last boot
+    # looks restarted. The servicing registry has the exact install time and is preferred when readable.
+    # Servicing stack updates never need a restart and are skipped. Windows may stamp an update a few
+    # minutes after the boot that completes it, hence the grace period.
+    $pkgPending = $false
+    try {
+        $pkgTime = $null
+        $pk = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\Packages')
+        foreach ($n in $pk.GetSubKeyNames()) {
+            if ($n -notlike 'Package_for_*' -or $n -like 'Package_for_ServicingStack*') { continue }
+            $s = $pk.OpenSubKey($n)
+            $hi = $s.GetValue('InstallTimeHigh'); $lo = $s.GetValue('InstallTimeLow'); $state = $s.GetValue('CurrentState')
+            $s.Close()
+            if ($state -in 5, 96, 101) { $pkgPending = $true }                    # uninstall pending, install pending, partially installed
+            if ($state -ne 112 -or $null -eq $hi -or $null -eq $lo) { continue }   # 112 = installed
+            $t = [datetime]::FromFileTime(([int64]$hi -shl 32) -bor [int64][BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$lo), 0))
+            if ($t -ge $PatchDate -and (-not $pkgTime -or $t -gt $pkgTime)) { $pkgTime = $t }
+        }
+        $pk.Close()
+        if ($pkgTime) {
+            $res.LatestUpdateInstalled = $pkgTime
+            $res.RebootedAfterUpdate   = [bool]($res.LastBoot -and $res.LastBoot.AddMinutes(30) -gt $pkgTime)
+        }
+    } catch { $warn += "Exact update install time could not be read: $($_.Exception.Message)" }
+
     # Is a reboot pending?
-    # Only the two servicing signals count as a pending reboot. PendingFileRenameOperations is
+    # Only the servicing signals count as a pending reboot. PendingFileRenameOperations is
     # recorded for information: antivirus and other software set it routinely, also right after a boot.
     $signals = @()
     if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') { $signals += 'ComponentServicing' }
     if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') { $signals += 'WindowsUpdate' }
+    if ($pkgPending) { $signals += 'ServicingPackage' }
     $res.RebootPending = [bool]$signals.Count
     try {
         $pfr = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction Stop).PendingFileRenameOperations

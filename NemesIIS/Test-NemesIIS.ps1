@@ -72,6 +72,8 @@
     None. Results are written to two CSV files and a summary is shown on screen.
 
 .NOTES
+    Author: Trond Hoiberg
+
     The CSV files contain site names, bindings and file paths. Treat them as sensitive.
 
 .LINK
@@ -221,6 +223,7 @@ $check = {
         LastBoot             = $boot
         RebootedAfterUpdate  = $false
         RebootPending        = $false
+        RebootPendingSignals = ''
         NewWebFiles          = 0
         NewWebFilesSample    = ''
         WebFileScanComplete  = $true
@@ -260,13 +263,17 @@ $check = {
     }
 
     # Is a reboot pending?
-    $pending = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or
-               (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')
+    # Only the two servicing signals count as a pending reboot. PendingFileRenameOperations is
+    # recorded for information: antivirus and other software set it routinely, also right after a boot.
+    $signals = @()
+    if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') { $signals += 'ComponentServicing' }
+    if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') { $signals += 'WindowsUpdate' }
+    $res.RebootPending = [bool]$signals.Count
     try {
         $pfr = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction Stop).PendingFileRenameOperations
-        if ($pfr) { $pending = $true }
+        if ($pfr) { $signals += 'FileRename' }
     } catch { }
-    $res.RebootPending = $pending
+    $res.RebootPendingSignals = $signals -join ','
 
     # applicationHost.config: only name, bindings, path and runtime version
     $cfgPath = Join-Path $env:windir 'System32\inetsrv\config\applicationHost.config'
@@ -465,6 +472,13 @@ if ($action.Count) {
 $partial = @($assessed | Where-Object { $_.IIS -and -not $_.WebFileScanComplete })
 if ($partial.Count) {
     Write-Host "Web file search stopped at the time limit on $($partial.Count) server(s): $($partial.Server -join ', '). Their NewWebFiles count is incomplete." -ForegroundColor Yellow
+}
+
+# A web shell planted before patching survives the patch, so these stay visible although their status is fine
+$changed = @($assessed | Where-Object { $_.Status -match '^[45]' -and [int]$_.NewWebFiles -gt 0 })
+if ($changed.Count) {
+    $list = ($changed | Sort-Object Server | ForEach-Object { "$($_.Server) ($($_.NewWebFiles))" }) -join ', '
+    Write-Host "Web files changed since $($ChangedSince.ToString('yyyy-MM-dd')) on $($changed.Count) server(s) not listed above: $list. Confirm that the files in NewWebFilesSample are expected." -ForegroundColor Yellow
 }
 
 $net35 = @($assessed | Where-Object { $_.FrameworkPools -match '=v2\.0' })

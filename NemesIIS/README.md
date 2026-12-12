@@ -173,14 +173,19 @@ checks locally on the server.
 - **.NET Framework 3.5 is not assessed.** Its `System.Web.dll` version is recorded in
   `SystemWeb35Version`, and the script names the servers that run app pools on .NET 2.0/3.5, but the
   status only reflects .NET Framework 4.x. Verify the 3.5 update separately on those servers.
-- **The restart check is approximate.** Install dates have day precision, and a pending reboot can be
-  caused by something other than this update. Status 3 therefore means "confirm the restart", not
-  "certainly not restarted".
+- **The restart check is approximate.** Install dates have day precision, so an update installed
+  later on the same day as the last boot is counted as restarted. A pending reboot can also be caused
+  by another update. Status 3 therefore means "confirm the restart", not "certainly not restarted".
+  Only the Component Based Servicing and Windows Update reboot flags count as a pending reboot.
+  Pending file renames are listed in `RebootPendingSignals` as `FileRename` but do not affect the
+  status, because antivirus and other software set them routinely.
 - **Exposure is assessed conservatively.** A default IIS installation has a .NET Framework app pool even
   when ASP.NET is not installed, so some servers are reported as exposed that are not.
 - **The web-shell check is timestamp-based.** Attackers can change timestamps, and normal deployments
   also show up. Treat hits as leads to investigate, not as proof. Site content on network shares is
-  not scanned, and junctions and symbolic links are not followed.
+  not scanned, and junctions and symbolic links are not followed. A web shell planted before patching
+  survives the patch, so patched servers with changed web files are listed in a separate line below
+  the action table.
 - **The web-shell check has a time budget.** Site folders with very many files (caches, uploads) are
   not searched to the end. Such servers get `WebFileScanComplete = False`, and their file count covers
   only the part that was searched. Raise `-FileScanTimeoutSeconds` to search further.

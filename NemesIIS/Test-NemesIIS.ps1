@@ -278,6 +278,18 @@ $check = {
     # applicationHost.config: only name, bindings, path and runtime version
     $cfgPath = Join-Path $env:windir 'System32\inetsrv\config\applicationHost.config'
     $paths   = @()
+
+    # Web farms: with shared configuration IIS ignores the local file and reads the one on the share.
+    # A remote session usually cannot reach that share, so the config then counts as unread.
+    try {
+        [xml]$redir = Get-Content (Join-Path $env:windir 'System32\inetsrv\config\redirection.config') -Raw -ErrorAction Stop
+        $cr = $redir.configuration.configurationRedirection
+        if ($cr.enabled -eq 'true' -and $cr.path) {
+            $cfgPath = Join-Path ([Environment]::ExpandEnvironmentVariables($cr.path)) 'applicationHost.config'
+            $warn += "IIS shared configuration is in use: $cfgPath"
+        }
+    } catch { }
+
     try {
         [xml]$cfg = Get-Content $cfgPath -Raw -ErrorAction Stop
         $ap   = $cfg.configuration.'system.applicationHost'.applicationPools

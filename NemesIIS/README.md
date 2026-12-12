@@ -181,6 +181,10 @@ checks locally on the server.
   status, because antivirus and other software set them routinely.
 - **Exposure is assessed conservatively.** A default IIS installation has a .NET Framework app pool even
   when ASP.NET is not installed, so some servers are reported as exposed that are not.
+- **IIS shared configuration (web farms) is only partly supported.** The script detects it and tries
+  to read the shared `applicationHost.config`. A remote session usually cannot reach that share, and
+  the server is then treated as exposed with `ConfigParsed` set to `False` and a note in
+  `ScanWarnings`. Its sites and web files are not checked. The patch status is not affected.
 - **The web-shell check is timestamp-based.** Attackers can change timestamps, and normal deployments
   also show up. Treat hits as leads to investigate, not as proof. Site content on network shares is
   not scanned, and junctions and symbolic links are not followed. A web shell planted before patching

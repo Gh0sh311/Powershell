@@ -226,6 +226,10 @@ Analysis and threat intelligence:
 Details have changed quickly since disclosure. Always check the MSRC advisory for current affected
 versions, KB numbers and exploitation status.
 
+## License
+
+Released under the [MIT License](LICENSE).
+
 ## Disclaimer
 
 Provided as-is, without warranty. The script is read-only, but test it in your own environment before
